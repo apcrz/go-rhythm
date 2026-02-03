@@ -1,17 +1,18 @@
-// cmd/gorhythm/main.go
-
 package main
 
 import (
 	"context"
 	"fmt"
-	"os"
-	"os/signal"
-	"syscall"
-
 	"github.com/apcrz/go-rhythm/internal/adapters/input"
 	"github.com/apcrz/go-rhythm/internal/adapters/storage"
 	"github.com/apcrz/go-rhythm/internal/core/services"
+	"github.com/gin-contrib/cors"
+	"github.com/gin-gonic/gin"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
 )
 
 func main() {
@@ -21,28 +22,71 @@ func main() {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 
-	go func() {
-		<-sigChan
-		fmt.Println("\nEncerrando... Aguarde salvar os dados.")
-		cancel()
-	}()
-
 	keyboard, err := input.NewLinuxKeyboard()
 	if err != nil {
-		panic(err)
+		fmt.Printf("\033[31m[ERRO]\033[0m Falha ao inicializar teclado: %v\n", err)
+		os.Exit(1)
 	}
 
 	db, err := storage.NewSqliteRepo("gorhythm.db")
 	if err != nil {
-		panic(err)
+		fmt.Printf("\033[31m[ERRO]\033[0m Falha no banco de dados: %v\n", err)
+		os.Exit(1)
 	}
 	defer db.Close()
 
+	fmt.Println("\033[32m┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\033[0m")
+	fmt.Println("\033[32m┃\033[0m  \033[1mGO-RHYTHM\033[0m - Monitor de Produtividade Ativo           \033[32m┃\033[0m")
+	fmt.Println("\033[32m┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛\033[0m")
+	fmt.Println("🚀 Capturando eventos dos seguintes dispositivos:")
+	for _, name := range keyboard.GetDeviceNames() {
+		fmt.Printf("   \033[34m•\033[0m %s\n", name)
+	}
+	fmt.Println("\n\033[90mPressione Ctrl+C para encerrar e salvar os dados.\033[0m")
+
 	tracker := services.NewTracker(keyboard, db)
 
+	go func() {
+		<-sigChan
+		fmt.Println("\n\033[33m[!] Sinal de interrupção recebido.\033[0m")
+		fmt.Println("💾 Sincronizando buffer com o banco... Aguarde.")
+		cancel()
+	}()
+
+	go func() {
+		gin.SetMode(gin.ReleaseMode)
+		r := gin.Default()
+
+		r.Use(cors.Default())
+
+		r.GET("/metrics", func(c *gin.Context) {
+			start, _ := strconv.ParseInt(c.Query("start"), 10, 64)
+			end, _ := strconv.ParseInt(c.Query("end"), 10, 64)
+
+			if end == 0 {
+				end = time.Now().Unix()
+			}
+
+			data, err := db.GetRange(c.Request.Context(), start, end)
+			if err != nil {
+				c.JSON(500, gin.H{"error": err.Error()})
+				return
+			}
+			c.JSON(200, data)
+		})
+
+		fmt.Println("📡 API ativa em http://localhost:8080")
+		r.Run(":8080")
+	}()
+
 	if err := tracker.Start(ctx); err != nil {
-		fmt.Printf("Erro: %v\n", err)
+		fmt.Printf("\033[31m[ERRO DURANTE EXECUÇÃO]: %v\033[0m\n", err)
 	}
 
-	fmt.Println("Tchau!")
+	userName := os.Getenv("USER")
+	if userName == "" {
+		userName = "Dev"
+	}
+
+	fmt.Println("\033[32m✅ Dados salvos com sucesso. Até logo, " + userName + "!\033[0m")
 }
