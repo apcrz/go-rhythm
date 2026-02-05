@@ -1,10 +1,9 @@
-// internal/core/services/tracker.go
-
 package services
 
 import (
 	"context"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -15,7 +14,7 @@ type Tracker struct {
 	reader ports.KeyReader
 	repo   ports.Repository
 	buffer map[ports.KeyEvent]int
-	mu     sync.Mutex // Adicionado para evitar Race Condition
+	mu     sync.Mutex
 }
 
 func NewTracker(r ports.KeyReader, db ports.Repository) *Tracker {
@@ -38,34 +37,38 @@ func (t *Tracker) Start(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			return t.flush()
+			return t.flush(ctx)
 
 		case event, ok := <-events:
 			if !ok {
-				return nil
+				return t.flush(ctx)
 			}
+
+			event.Key = "ANON"
+
 			t.mu.Lock()
 			t.buffer[event]++
 			t.mu.Unlock()
 
 		case <-ticker.C:
-			t.flush()
+			if err := t.flush(ctx); err != nil {
+				log.Printf("[WARN] erro ao salvar batch periódico: %v", err)
+			}
 		}
 	}
 }
 
-func (t *Tracker) flush() error {
+func (t *Tracker) flush(ctx context.Context) error {
 	t.mu.Lock()
 	if len(t.buffer) == 0 {
 		t.mu.Unlock()
 		return nil
 	}
 
-	// Snapshot do buffer para liberar o mapa rapidamente
 	batch := t.buffer
 	t.buffer = make(map[ports.KeyEvent]int)
 	t.mu.Unlock()
 
 	fmt.Printf("Salvando batch de %d entradas...\n", len(batch))
-	return t.repo.SaveBatch(context.Background(), batch)
+	return t.repo.SaveBatch(ctx, batch)
 }

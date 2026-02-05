@@ -27,10 +27,15 @@ func NewSqliteRepo(path string) (*SqliteRepo, error) {
 		count INTEGER,
 		timestamp INTEGER
 	);`
-	
 	if _, err := db.Exec(query); err != nil {
 		return nil, err
 	}
+
+	// Cria índice para melhorar consultas por timestamp
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_keystrokes_timestamp ON keystrokes(timestamp);`); err != nil {
+		return nil, err
+	}
+
 	return &SqliteRepo{db: db}, nil
 }
 
@@ -64,24 +69,24 @@ func (s *SqliteRepo) SaveBatch(ctx context.Context, batch map[ports.KeyEvent]int
 }
 
 func (s *SqliteRepo) GetRange(ctx context.Context, start, end int64) ([]ports.KeyRecord, error) {
-    query := `SELECT key_name, device_name, count, timestamp 
+	query := `SELECT key_name, device_name, count, timestamp 
               FROM keystrokes 
               WHERE timestamp BETWEEN ? AND ? 
               ORDER BY timestamp DESC`
-    
-    rows, err := s.db.QueryContext(ctx, query, start, end)
-    if err != nil {
-        return nil, err
-    }
-    defer rows.Close()
 
-    var records []ports.KeyRecord
-    for rows.Next() {
-        var r ports.KeyRecord
-        if err := rows.Scan(&r.Key, &r.Device, &r.Count, &r.Timestamp); err != nil {
-            return nil, err
-        }
-        records = append(records, r)
-    }
-    return records, nil
+	rows, err := s.db.QueryContext(ctx, query, start, end)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var records []ports.KeyRecord
+	for rows.Next() {
+		var r ports.KeyRecord
+		if err := rows.Scan(&r.Key, &r.Device, &r.Count, &r.Timestamp); err != nil {
+			return nil, err
+		}
+		records = append(records, r)
+	}
+	return records, nil
 }

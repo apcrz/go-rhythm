@@ -8,6 +8,7 @@ import (
 	"github.com/apcrz/go-rhythm/internal/core/services"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -46,23 +47,29 @@ func main() {
 
 	tracker := services.NewTracker(keyboard, db)
 
-	go func() {
-		<-sigChan
-		fmt.Println("\n\033[33m[!] Sinal de interrupção recebido.\033[0m")
-		fmt.Println("💾 Sincronizando buffer com o banco... Aguarde.")
-		cancel()
-	}()
+	server := &http.Server{
+		Addr: ":8080",
+	}
 
 	go func() {
 		gin.SetMode(gin.ReleaseMode)
-		r := gin.Default()
-
+		r := gin.New()
 		r.Use(cors.Default())
 
 		r.GET("/metrics", func(c *gin.Context) {
-			start, _ := strconv.ParseInt(c.Query("start"), 10, 64)
-			end, _ := strconv.ParseInt(c.Query("end"), 10, 64)
+			startStr := c.Query("start")
+			endStr := c.Query("end")
 
+			start, err := strconv.ParseInt(startStr, 10, 64)
+			if err != nil {
+				c.JSON(400, gin.H{"error": "start inválido"})
+				return
+			}
+
+			end, err := strconv.ParseInt(endStr, 10, 64)
+			if err != nil {
+				end = time.Now().Unix()
+			}
 			if end == 0 {
 				end = time.Now().Unix()
 			}
@@ -76,7 +83,23 @@ func main() {
 		})
 
 		fmt.Println("📡 API ativa em http://localhost:8080")
-		r.Run(":8080")
+		server.Handler = r
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			fmt.Printf("\033[31m[ERRO] API: %v\033[0m\n", err)
+		}
+	}()
+
+	go func() {
+		<-sigChan
+		fmt.Println("\n\033[33m[!] Sinal de interrupção recebido.\033[0m")
+		fmt.Println("💾 Sincronizando buffer com o banco... Aguarde.")
+		cancel()
+
+		ctxShutdown, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelShutdown()
+		if err := server.Shutdown(ctxShutdown); err != nil {
+			fmt.Printf("\033[31m[ERRO] ao desligar API: %v\033[0m\n", err)
+		}
 	}()
 
 	if err := tracker.Start(ctx); err != nil {
