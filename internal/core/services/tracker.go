@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -31,7 +30,7 @@ func (t *Tracker) Start(ctx context.Context) error {
 		return err
 	}
 
-	ticker := time.NewTicker(10 * time.Second)
+	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 
 	for {
@@ -44,7 +43,7 @@ func (t *Tracker) Start(ctx context.Context) error {
 				return t.flush(ctx)
 			}
 
-			event.Key = "ANON"
+			event.Key = "activity_pulse" 
 
 			t.mu.Lock()
 			t.buffer[event]++
@@ -52,7 +51,7 @@ func (t *Tracker) Start(ctx context.Context) error {
 
 		case <-ticker.C:
 			if err := t.flush(ctx); err != nil {
-				log.Printf("[WARN] erro ao salvar batch periódico: %v", err)
+				log.Printf("[WARN] erro no flush local: %v", err)
 			}
 		}
 	}
@@ -69,6 +68,5 @@ func (t *Tracker) flush(ctx context.Context) error {
 	t.buffer = make(map[ports.KeyEvent]int)
 	t.mu.Unlock()
 
-	fmt.Printf("Salvando batch de %d entradas...\n", len(batch))
 	return t.repo.SaveBatch(ctx, batch)
 }

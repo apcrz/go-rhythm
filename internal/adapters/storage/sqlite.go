@@ -3,6 +3,8 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/apcrz/go-rhythm/internal/core/ports"
@@ -20,30 +22,26 @@ func NewSqliteRepo(path string) (*SqliteRepo, error) {
 	}
 
 	query := `
-	CREATE TABLE IF NOT EXISTS keystrokes (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		key_name TEXT,
-		device_name TEXT,
-		count INTEGER,
-		timestamp INTEGER
-	);`
+   CREATE TABLE IF NOT EXISTS keystrokes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      key_name TEXT,
+      device_name TEXT,
+      count INTEGER,
+      timestamp INTEGER,
+      synced_at INTEGER DEFAULT NULL
+   );`
 	if _, err := db.Exec(query); err != nil {
 		return nil, err
 	}
 
-	// Cria índice para melhorar consultas por timestamp
-	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_keystrokes_timestamp ON keystrokes(timestamp);`); err != nil {
-		return nil, err
-	}
+	db.Exec(`CREATE INDEX IF NOT EXISTS idx_keystrokes_timestamp ON keystrokes(timestamp);`)
+	db.Exec(`CREATE INDEX IF NOT EXISTS idx_keystrokes_unsynced ON keystrokes(id) WHERE synced_at IS NULL;`)
 
 	return &SqliteRepo{db: db}, nil
 }
 
 func (s *SqliteRepo) Close() error {
-	if s.db != nil {
-		return s.db.Close()
-	}
-	return nil
+	return s.db.Close()
 }
 
 func (s *SqliteRepo) SaveBatch(ctx context.Context, batch map[ports.KeyEvent]int) error {
@@ -68,13 +66,10 @@ func (s *SqliteRepo) SaveBatch(ctx context.Context, batch map[ports.KeyEvent]int
 	return tx.Commit()
 }
 
-func (s *SqliteRepo) GetRange(ctx context.Context, start, end int64) ([]ports.KeyRecord, error) {
-	query := `SELECT key_name, device_name, count, timestamp 
-              FROM keystrokes 
-              WHERE timestamp BETWEEN ? AND ? 
-              ORDER BY timestamp DESC`
 
-	rows, err := s.db.QueryContext(ctx, query, start, end)
+func (s *SqliteRepo) GetUnsynced(ctx context.Context, limit int) ([]ports.KeyRecord, error) {
+	query := `SELECT id, key_name, device_name, count, timestamp FROM keystrokes WHERE synced_at IS NULL LIMIT ?`
+	rows, err := s.db.QueryContext(ctx, query, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -83,10 +78,27 @@ func (s *SqliteRepo) GetRange(ctx context.Context, start, end int64) ([]ports.Ke
 	var records []ports.KeyRecord
 	for rows.Next() {
 		var r ports.KeyRecord
-		if err := rows.Scan(&r.Key, &r.Device, &r.Count, &r.Timestamp); err != nil {
+		if err := rows.Scan(&r.ID, &r.Key, &r.Device, &r.Count, &r.Timestamp); err != nil {
 			return nil, err
 		}
 		records = append(records, r)
 	}
 	return records, nil
+}
+
+func (s *SqliteRepo) MarkAsSynced(ctx context.Context, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	placeholders := make([]string, len(ids))
+	args := make([]interface{}, len(ids)+1)
+	args[0] = time.Now().Unix()
+	for i, id := range ids {
+		placeholders[i] = "?"
+		args[i+1] = id
+	}
+
+	query := fmt.Sprintf("UPDATE keystrokes SET synced_at = ? WHERE id IN (%s)", strings.Join(placeholders, ","))
+	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
 }

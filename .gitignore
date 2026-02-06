@@ -1,2 +1,4 @@
 *.db
 gorhythm.db
+.env
+gorhythm

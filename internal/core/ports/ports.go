@@ -13,13 +13,16 @@ type KeyReader interface {
 
 type Repository interface {
 	SaveBatch(ctx context.Context, batch map[KeyEvent]int) error
-    GetRange(ctx context.Context, from int64, to int64) ([]KeyRecord, error)
+	GetUnsynced(ctx context.Context, limit int) ([]KeyRecord, error)
+	MarkAsSynced(ctx context.Context, ids []int64) error
+
 	Close() error
 }
 
 type KeyRecord struct {
-	Key       string `json:"key"`
-	Device    string `json:"device"`
+	ID        int64  `json:"-"`
+	Key       string `json:"key_name"`
+	Device    string `json:"device_name"`
 	Count     int    `json:"count"`
 	Timestamp int64  `json:"timestamp"`
 }
